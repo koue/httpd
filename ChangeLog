@@ -1,3 +1,27 @@
+2026-12-01 17:50  armani
+
+	* usr.sbin/httpd/: httpd.h, server.c, server_fcgi.c, server_http.c:
+	  httpd: use the response writer for FastCGI
+
+	  The writer now also does chunked encoding. FastCGI responses with
+	  no body or with a Content-Length keep their framing.
+
+	  Three FastCGI cases changes: A 1xx, 204 or 304 response with a
+	  body is no longer sent chunked, the body is dropped. Output
+	  before the end of the headers or after the end of the response is
+	  dropped instead of being sent to the client.
+
+	  feedback and ok rsadowski@ and kirill@ as part of a bigger diff
+
+2026-12-01 17:48  armani
+
+	* usr.sbin/httpd/: httpd.h, server.c, server_http.c: httpd: use the
+	  response writer for error pages
+
+	  No functional change.
+
+	  feedback and ok rsadowski@ and kirill@ as part of a bigger diff
+
 2026-11-26 08:32  armani
 
 	* usr.sbin/httpd/: httpd.h, server_file.c, server_http.c: httpd:
