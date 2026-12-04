@@ -1,3 +1,28 @@
+2026-12-03 19:34  armani
+
+	* usr.sbin/httpd/: httpd.h, server.c, server_fcgi.c, server_file.c,
+	  server_http.c: httpd: pass struct server_request to the request
+	  handlers
+
+	  Make handlers and the response writer take the request instead of
+	  the client.
+
+	  No functional change.
+
+	  looks fine claudio@, OK rsadowski@
+
+2026-12-03 19:25  armani
+
+	* usr.sbin/httpd/: httpd.h, server.c, server_fcgi.c, server_file.c,
+	  server_http.c: httpd: add struct server_request
+
+	  Move the request state out of struct client into a new struct
+	  server_request, one allocated per client.
+
+	  No functional change.
+
+	  looks fine claudio@, OK rsadowski@
+
 2026-12-01 17:50  armani
 
 	* usr.sbin/httpd/: httpd.h, server.c, server_fcgi.c, server_http.c:

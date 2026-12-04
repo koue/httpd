@@ -1,4 +1,4 @@
-/*	$OpenBSD: server_fcgi.c,v 1.106 2026/12/01 17:50:10 armani Exp $	*/
+/*	$OpenBSD: server_fcgi.c,v 1.108 2026/12/03 19:34:04 armani Exp $	*/
 
 /*
  * Copyright (c) 2014 Florian Obser <florian@openbsd.org>
@@ -77,22 +77,23 @@ struct server_fcgi_param {
 	uint8_t		buf[FCGI_RECORD_SIZE];
 };
 
-int	server_fcgi_header(struct client *, unsigned int);
+int	server_fcgi_header(struct server_request *, unsigned int);
 void	server_fcgi_error(struct bufferevent *, short, void *);
 void	server_fcgi_read(struct bufferevent *, void *);
-int	server_fcgi_writeheader(struct client *, struct kv *, void *);
-int	server_fcgi_writechunk(struct client *);
-int	server_fcgi_getheaders(struct client *);
+int	server_fcgi_writeheader(struct server_request *, struct kv *, void *);
+int	server_fcgi_writechunk(struct server_request *);
+int	server_fcgi_getheaders(struct server_request *);
 int	fcgi_add_param(struct server_fcgi_param *, const char *, const char *,
-    struct client *);
-void	server_fcgi_err_log(struct client *);
+    struct server_request *);
+void	server_fcgi_err_log(struct server_request *);
 
 int
-server_fcgi(struct httpd *env, struct client *clt)
+server_fcgi(struct httpd *env, struct server_request *req)
 {
+	struct client			*clt = req->req_clt;
 	struct server_fcgi_param	 param;
-	struct server_config		*srv_conf = clt->clt_srv_conf;
-	struct http_descriptor		*desc = clt->clt_descreq;
+	struct server_config		*srv_conf = req->req_srv_conf;
+	struct http_descriptor		*desc = req->req_desc;
 	struct fcgi_record_header	*h;
 	struct fcgi_begin_request_body	*begin;
 	struct fastcgi_param		*fcgiparam;
@@ -113,31 +114,31 @@ server_fcgi(struct httpd *env, struct client *clt)
 	}
 
 	memset(hbuf, 0, sizeof(hbuf));
-	clt->clt_fcgi.state = FCGI_READ_HEADER;
-	clt->clt_fcgi.toread = sizeof(struct fcgi_record_header);
-	clt->clt_fcgi.status = 200;
-	clt->clt_fcgi.headersdone = 0;
-	clt->clt_fcgi.headerssent = 0;
+	req->req_fcgi.state = FCGI_READ_HEADER;
+	req->req_fcgi.toread = sizeof(struct fcgi_record_header);
+	req->req_fcgi.status = 200;
+	req->req_fcgi.headersdone = 0;
+	req->req_fcgi.headerssent = 0;
 
-	if (clt->clt_srvevb != NULL)
-		evbuffer_free(clt->clt_srvevb);
+	if (req->req_srvevb != NULL)
+		evbuffer_free(req->req_srvevb);
 
-	clt->clt_srvevb = evbuffer_new();
-	if (clt->clt_srvevb == NULL) {
+	req->req_srvevb = evbuffer_new();
+	if (req->req_srvevb == NULL) {
 		errstr = "failed to allocate evbuffer";
 		goto fail;
 	}
 
-	close(clt->clt_fd);
-	clt->clt_fd = fd;
+	close(req->req_fd);
+	req->req_fd = fd;
 
-	if (clt->clt_srvbev != NULL)
-		bufferevent_free(clt->clt_srvbev);
+	if (req->req_srvbev != NULL)
+		bufferevent_free(req->req_srvbev);
 
-	clt->clt_srvbev_throttled = 0;
-	clt->clt_srvbev = bufferevent_new(fd, server_fcgi_read,
-	    NULL, server_fcgi_error, clt);
-	if (clt->clt_srvbev == NULL) {
+	req->req_srvbev_throttled = 0;
+	req->req_srvbev = bufferevent_new(fd, server_fcgi_read,
+	    NULL, server_fcgi_error, req);
+	if (req->req_srvbev == NULL) {
 		errstr = "failed to allocate fcgi buffer event";
 		goto fail;
 	}
@@ -154,7 +155,7 @@ server_fcgi(struct httpd *env, struct client *clt)
 	begin = (struct fcgi_begin_request_body *)&param.buf[sizeof(struct fcgi_record_header)];
 	begin->role = htons(FCGI_RESPONDER);
 
-	if (bufferevent_write(clt->clt_srvbev, &param.buf,
+	if (bufferevent_write(req->req_srvbev, &param.buf,
 	    sizeof(struct fcgi_record_header) +
 	    sizeof(struct fcgi_begin_request_body)) == -1) {
 		errstr = "failed to write to evbuffer";
@@ -188,14 +189,14 @@ server_fcgi(struct httpd *env, struct client *clt)
 		scriptlen = strlen(srv_conf->root);
 	if ((int)scriptlen < pathlen) {
 		if (fcgi_add_param(&param, "PATH_INFO",
-		    script + scriptlen, clt) == -1) {
+		    script + scriptlen, req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
 		script[scriptlen] = '\0';
 	} else {
 		/* RFC 3875 mandates that PATH_INFO is empty if not set */
-		if (fcgi_add_param(&param, "PATH_INFO", "", clt) == -1) {
+		if (fcgi_add_param(&param, "PATH_INFO", "", req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
@@ -209,75 +210,75 @@ server_fcgi(struct httpd *env, struct client *clt)
 	scriptlen += (stripped - alias) - strlen(srv_conf->root);
 	if ((str = strndup(alias, scriptlen)) == NULL)
 		goto fail;
-	ret = fcgi_add_param(&param, "SCRIPT_NAME", str, clt);
+	ret = fcgi_add_param(&param, "SCRIPT_NAME", str, req);
 	free(str);
 	if (ret == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 	if (fcgi_add_param(&param, "SCRIPT_FILENAME", server_root_strip(script,
-	    srv_conf->fcgistrip), clt) == -1) {
+	    srv_conf->fcgistrip), req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (query_alias) {
 		if (fcgi_add_param(&param, "QUERY_STRING", query_alias,
-		    clt) == -1) {
+		    req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
-	} else if (fcgi_add_param(&param, "QUERY_STRING", "", clt) == -1) {
+	} else if (fcgi_add_param(&param, "QUERY_STRING", "", req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (fcgi_add_param(&param, "DOCUMENT_ROOT", server_root_strip(
-	    srv_conf->root, srv_conf->fcgistrip), clt) == -1) {
+	    srv_conf->root, srv_conf->fcgistrip), req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 	if (fcgi_add_param(&param, "DOCUMENT_URI", alias,
-	    clt) == -1) {
+	    req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 	if (fcgi_add_param(&param, "GATEWAY_INTERFACE", "CGI/1.1",
-	    clt) == -1) {
+	    req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (srv_conf->flags & SRVFLAG_AUTH) {
-		if (clt->clt_remote_user == NULL) {
+		if (req->req_remote_user == NULL) {
 			errstr = "location not authenticated";
 			goto fail;
 		}
 		if (fcgi_add_param(&param, "REMOTE_USER",
-		    clt->clt_remote_user, clt) == -1) {
+		    req->req_remote_user, req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
 	}
 
 	/* Do not pass the credentials of an authenticated request */
-	if (clt->clt_remote_user != NULL)
+	if (req->req_remote_user != NULL)
 		server_http_wipe_auth(desc);
 
 	/* Add HTTP_* headers */
-	if (server_headers(clt, desc, server_fcgi_writeheader, &param) == -1) {
+	if (server_headers(req, desc, server_fcgi_writeheader, &param) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (srv_conf->flags & SRVFLAG_TLS) {
-		if (fcgi_add_param(&param, "HTTPS", "on", clt) == -1) {
+		if (fcgi_add_param(&param, "HTTPS", "on", req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
 		if (srv_conf->tls_flags != 0 && fcgi_add_param(&param,
 		    "TLS_PEER_VERIFY", printb_flags(srv_conf->tls_flags,
-		    TLSFLAG_BITS), clt) == -1) {
+		    TLSFLAG_BITS), req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
@@ -285,33 +286,33 @@ server_fcgi(struct httpd *env, struct client *clt)
 
 	TAILQ_FOREACH(fcgiparam, &srv_conf->fcgiparams, entry) {
 		if (fcgi_add_param(&param, fcgiparam->name, fcgiparam->value,
-		    clt) == -1) {
+		    req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
 	}
 
 	(void)print_host(&clt->clt_ss, hbuf, sizeof(hbuf));
-	if (fcgi_add_param(&param, "REMOTE_ADDR", hbuf, clt) == -1) {
+	if (fcgi_add_param(&param, "REMOTE_ADDR", hbuf, req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	(void)snprintf(hbuf, sizeof(hbuf), "%d", ntohs(clt->clt_port));
-	if (fcgi_add_param(&param, "REMOTE_PORT", hbuf, clt) == -1) {
+	if (fcgi_add_param(&param, "REMOTE_PORT", hbuf, req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (fcgi_add_param(&param, "REQUEST_METHOD",
-	    server_httpmethod_byid(desc->http_method), clt) == -1) {
+	    server_httpmethod_byid(desc->http_method), req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (!desc->http_query) {
 		if (fcgi_add_param(&param, "REQUEST_URI", desc->http_path_orig,
-		    clt) == -1) {
+		    req) == -1) {
 			errstr = "failed to encode param";
 			goto fail;
 		}
@@ -321,7 +322,7 @@ server_fcgi(struct httpd *env, struct client *clt)
 			errstr = "failed to encode param";
 			goto fail;
 		}
-		ret = fcgi_add_param(&param, "REQUEST_URI", str, clt);
+		ret = fcgi_add_param(&param, "REQUEST_URI", str, req);
 		free(str);
 		if (ret == -1) {
 			errstr = "failed to encode param";
@@ -330,39 +331,39 @@ server_fcgi(struct httpd *env, struct client *clt)
 	}
 
 	(void)print_host(&clt->clt_srv_ss, hbuf, sizeof(hbuf));
-	if (fcgi_add_param(&param, "SERVER_ADDR", hbuf, clt) == -1) {
+	if (fcgi_add_param(&param, "SERVER_ADDR", hbuf, req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	(void)snprintf(hbuf, sizeof(hbuf), "%d",
 	    ntohs(server_socket_getport(&clt->clt_srv_ss)));
-	if (fcgi_add_param(&param, "SERVER_PORT", hbuf, clt) == -1) {
+	if (fcgi_add_param(&param, "SERVER_PORT", hbuf, req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (fcgi_add_param(&param, "SERVER_NAME", srv_conf->name,
-	    clt) == -1) {
+	    req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (fcgi_add_param(&param, "SERVER_PROTOCOL", desc->http_version,
-	    clt) == -1) {
+	    req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	/* RFC 3875 requires this variable always be present */
 	if (fcgi_add_param(&param, "SERVER_SOFTWARE", HTTPD_SERVERNAME,
-	    clt) == -1) {
+	    req) == -1) {
 		errstr = "failed to encode param";
 		goto fail;
 	}
 
 	if (param.total_len != 0) {	/* send last params record */
-		if (bufferevent_write(clt->clt_srvbev, &param.buf,
+		if (bufferevent_write(req->req_srvbev, &param.buf,
 		    sizeof(struct fcgi_record_header) +
 		    ntohs(h->content_len)) == -1) {
 			errstr = "failed to write to client evbuffer";
@@ -372,31 +373,31 @@ server_fcgi(struct httpd *env, struct client *clt)
 
 	/* send "no more params" message */
 	h->content_len = 0;
-	if (bufferevent_write(clt->clt_srvbev, &param.buf,
+	if (bufferevent_write(req->req_srvbev, &param.buf,
 	    sizeof(struct fcgi_record_header)) == -1) {
 		errstr = "failed to write to client evbuffer";
 		goto fail;
 	}
 
-	bufferevent_settimeout(clt->clt_srvbev,
+	bufferevent_settimeout(req->req_srvbev,
 	    srv_conf->timeout.tv_sec, srv_conf->timeout.tv_sec);
-	bufferevent_enable(clt->clt_srvbev, EV_READ|EV_WRITE);
+	bufferevent_enable(req->req_srvbev, EV_READ|EV_WRITE);
 	if (clt->clt_toread != 0) {
 		/*
 		 * XXX - Work around UAF: server_read_httpcontent() can call
-		 * server_close(), normally freeing clt. If clt->clt_fcgi_count
+		 * server_close(), normally freeing clt. If req->req_fcgi_count
 		 * reaches 0, call server_close() via server_abort_http().
 		 */
-		clt->clt_fcgi_count++;
+		req->req_fcgi_count++;
 		server_read_httpcontent(clt->clt_bev, clt);
-		if (clt->clt_fcgi_count-- <= 0) {
-			errstr = clt->clt_fcgi_error;
+		if (req->req_fcgi_count-- <= 0) {
+			errstr = req->req_fcgi_error;
 			goto fail;
 		}
 		bufferevent_enable(clt->clt_bev, EV_READ);
 	} else {
 		bufferevent_disable(clt->clt_bev, EV_READ);
-		fcgi_add_stdin(clt, NULL, 0);
+		fcgi_add_stdin(req, NULL, 0);
 	}
 
 	/* HTTP/1.0 does not support chunked encoding */
@@ -410,14 +411,14 @@ server_fcgi(struct httpd *env, struct client *clt)
 	free(script);
 	if (errstr == NULL)
 		errstr = strerror(errno);
-	if (fd != -1 && clt->clt_fd != fd)
+	if (fd != -1 && req->req_fd != fd)
 		close(fd);
-	server_abort_http(clt, 500, errstr);
+	server_abort_http(req, 500, errstr);
 	return (-1);
 }
 
 int
-fcgi_add_stdin(struct client *clt, const char *buf, size_t len)
+fcgi_add_stdin(struct server_request *req, const char *buf, size_t len)
 {
 	struct fcgi_record_header	h;
 
@@ -429,21 +430,21 @@ fcgi_add_stdin(struct client *clt, const char *buf, size_t len)
 
 	if (len == 0) {
 		h.content_len = 0;
-		return bufferevent_write(clt->clt_srvbev, &h,
+		return bufferevent_write(req->req_srvbev, &h,
 		    sizeof(struct fcgi_record_header));
 	} else {
 		h.content_len = htons(len);
-		if (bufferevent_write(clt->clt_srvbev, &h,
+		if (bufferevent_write(req->req_srvbev, &h,
 		    sizeof(struct fcgi_record_header)) == -1)
 			return -1;
-		return bufferevent_write(clt->clt_srvbev, buf, len);
+		return bufferevent_write(req->req_srvbev, buf, len);
 	}
 	return (0);
 }
 
 int
 fcgi_add_param(struct server_fcgi_param *p, const char *key,
-    const char *val, struct client *clt)
+    const char *val, struct server_request *req)
 {
 	struct fcgi_record_header	*h;
 	int				 len = 0;
@@ -462,7 +463,7 @@ fcgi_add_param(struct server_fcgi_param *p, const char *key,
 		return (-1);
 
 	if (p->total_len + len > FCGI_CONTENT_SIZE) {
-		if (bufferevent_write(clt->clt_srvbev, p->buf,
+		if (bufferevent_write(req->req_srvbev, p->buf,
 		    sizeof(struct fcgi_record_header) + p->total_len) == -1)
 			return (-1);
 		p->total_len = 0;
@@ -500,35 +501,35 @@ fcgi_add_param(struct server_fcgi_param *p, const char *key,
 void
 server_fcgi_error(struct bufferevent *bev, short error, void *arg)
 {
-	struct client		*clt = arg;
+	struct server_request	*req = arg;
 
-	if ((error & EVBUFFER_EOF) && !clt->clt_fcgi.headersdone) {
-		server_abort_http(clt, 500, "malformed or no headers");
+	if ((error & EVBUFFER_EOF) && !req->req_fcgi.headersdone) {
+		server_abort_http(req, 500, "malformed or no headers");
 		return;
 	}
 
 	/* Finish the response, unless the read is retried */
 	if ((error & EVBUFFER_ERROR) == 0 || errno != EFBIG)
-		(void)server_resp_end(clt);
+		(void)server_resp_end(req);
 
 	server_file_error(bev, error, arg);
 }
 
 void
-server_fcgi_err_log(struct client *clt)
+server_fcgi_err_log(struct server_request *req)
 {
 	char				 tstamp[33];
 	struct server_config		*srv_conf;
 	size_t				 len;
 	char				*msg;
 
-	if ((srv_conf = clt->clt_srv_conf) == NULL)
+	if ((srv_conf = req->req_srv_conf) == NULL)
 		return;
 
-	if ((len = EVBUFFER_LENGTH(clt->clt_srvevb)) == 0)
+	if ((len = EVBUFFER_LENGTH(req->req_srvevb)) == 0)
 		return;
 
-	if ((msg = get_string(EVBUFFER_DATA(clt->clt_srvevb), len)) == NULL)
+	if ((msg = get_string(EVBUFFER_DATA(req->req_srvevb), len)) == NULL)
 		return;
 
 	if ((srv_conf->flags & SRVFLAG_SYSLOG) == 0 &&
@@ -544,77 +545,78 @@ void
 server_fcgi_read(struct bufferevent *bev, void *arg)
 {
 	uint8_t				 buf[FCGI_RECORD_SIZE];
-	struct client			*clt = (struct client *)arg;
+	struct server_request		*req = arg;
+	struct client			*clt = req->req_clt;
 	struct fcgi_record_header	*h;
 	size_t				 len;
 
 	do {
-		len = bufferevent_read(bev, buf, clt->clt_fcgi.toread);
-		if (evbuffer_add(clt->clt_srvevb, buf, len) == -1) {
-			server_abort_http(clt, 500, "short write");
+		len = bufferevent_read(bev, buf, req->req_fcgi.toread);
+		if (evbuffer_add(req->req_srvevb, buf, len) == -1) {
+			server_abort_http(req, 500, "short write");
 			return;
 		}
-		clt->clt_fcgi.toread -= len;
+		req->req_fcgi.toread -= len;
 		DPRINTF("%s: len: %lu toread: %d state: %d type: %d",
-		    __func__, len, clt->clt_fcgi.toread,
-		    clt->clt_fcgi.state, clt->clt_fcgi.type);
+		    __func__, len, req->req_fcgi.toread,
+		    req->req_fcgi.state, req->req_fcgi.type);
 
-		if (clt->clt_fcgi.toread != 0)
+		if (req->req_fcgi.toread != 0)
 			return;
 
-		switch (clt->clt_fcgi.state) {
+		switch (req->req_fcgi.state) {
 		case FCGI_READ_HEADER:
-			clt->clt_fcgi.state = FCGI_READ_CONTENT;
+			req->req_fcgi.state = FCGI_READ_CONTENT;
 			h = (struct fcgi_record_header *)
-			    EVBUFFER_DATA(clt->clt_srvevb);
+			    EVBUFFER_DATA(req->req_srvevb);
 			DPRINTF("%s: record header: version %d type %d id %d "
 			    "content len %d padding %d", __func__,
 			    h->version, h->type, ntohs(h->id),
 			    ntohs(h->content_len), h->padding_len);
-			clt->clt_fcgi.type = h->type;
-			clt->clt_fcgi.toread = ntohs(h->content_len);
-			clt->clt_fcgi.padding_len = h->padding_len;
-			evbuffer_drain(clt->clt_srvevb,
-			    EVBUFFER_LENGTH(clt->clt_srvevb));
-			if (clt->clt_fcgi.toread != 0)
+			req->req_fcgi.type = h->type;
+			req->req_fcgi.toread = ntohs(h->content_len);
+			req->req_fcgi.padding_len = h->padding_len;
+			evbuffer_drain(req->req_srvevb,
+			    EVBUFFER_LENGTH(req->req_srvevb));
+			if (req->req_fcgi.toread != 0)
 				break;
-			else if (clt->clt_fcgi.type == FCGI_STDOUT &&
-			    !clt->clt_chunk) {
-				server_abort_http(clt, 500, "empty stdout");
+			else if (req->req_fcgi.type == FCGI_STDOUT &&
+			    !req->req_chunk) {
+				server_abort_http(req, 500, "empty stdout");
 				return;
 			}
 
 			/* fallthrough if content_len == 0 */
 		case FCGI_READ_CONTENT:
-			switch (clt->clt_fcgi.type) {
+			switch (req->req_fcgi.type) {
 			case FCGI_STDERR:
-				server_fcgi_err_log(clt);
+				server_fcgi_err_log(req);
 				break;
 			case FCGI_STDOUT:
-				++clt->clt_chunk;
-				if (!clt->clt_fcgi.headersdone) {
-					clt->clt_fcgi.headersdone =
-					    server_fcgi_getheaders(clt);
-					if (!EVBUFFER_LENGTH(clt->clt_srvevb))
+				++req->req_chunk;
+				if (!req->req_fcgi.headersdone) {
+					req->req_fcgi.headersdone =
+					    server_fcgi_getheaders(req);
+					if (!EVBUFFER_LENGTH(req->req_srvevb))
 						break;
 				}
 				/* FALLTHROUGH */
 			case FCGI_END_REQUEST:
-				if (clt->clt_fcgi.headersdone &&
-				    !clt->clt_fcgi.headerssent) {
-					if (server_fcgi_header(clt,
-					    clt->clt_fcgi.status) == -1) {
-						server_abort_http(clt, 500,
+				if (req->req_fcgi.headersdone &&
+				    !req->req_fcgi.headerssent) {
+					if (server_fcgi_header(req,
+					    req->req_fcgi.status) == -1) {
+						server_abort_http(req, 500,
 						    "malformed fcgi headers");
 						return;
 					}
 				}
-				if (server_fcgi_writechunk(clt) == -1) {
-					server_abort_http(clt, 500,
+				if (server_fcgi_writechunk(req) == -1) {
+					server_abort_http(req, 500,
 					    "encoding error");
 					return;
 				}
-				if (clt->clt_fcgi.type == FCGI_END_REQUEST) {
+				if (req->req_fcgi.type == FCGI_END_REQUEST) {
 					bufferevent_enable(clt->clt_bev,
 					    EV_READ|EV_WRITE);
 					if (clt->clt_persist)
@@ -628,23 +630,23 @@ server_fcgi_read(struct bufferevent *bev, void *arg)
 				}
 				break;
 			}
-			evbuffer_drain(clt->clt_srvevb,
-			    EVBUFFER_LENGTH(clt->clt_srvevb));
-			if (!clt->clt_fcgi.padding_len) {
-				clt->clt_fcgi.state = FCGI_READ_HEADER;
-				clt->clt_fcgi.toread =
+			evbuffer_drain(req->req_srvevb,
+			    EVBUFFER_LENGTH(req->req_srvevb));
+			if (!req->req_fcgi.padding_len) {
+				req->req_fcgi.state = FCGI_READ_HEADER;
+				req->req_fcgi.toread =
 				    sizeof(struct fcgi_record_header);
 			} else {
-				clt->clt_fcgi.state = FCGI_READ_PADDING;
-				clt->clt_fcgi.toread =
-				    clt->clt_fcgi.padding_len;
+				req->req_fcgi.state = FCGI_READ_PADDING;
+				req->req_fcgi.toread =
+				    req->req_fcgi.padding_len;
 			}
 			break;
 		case FCGI_READ_PADDING:
-			evbuffer_drain(clt->clt_srvevb,
-			    EVBUFFER_LENGTH(clt->clt_srvevb));
-			clt->clt_fcgi.state = FCGI_READ_HEADER;
-			clt->clt_fcgi.toread =
+			evbuffer_drain(req->req_srvevb,
+			    EVBUFFER_LENGTH(req->req_srvevb));
+			req->req_fcgi.state = FCGI_READ_HEADER;
+			req->req_fcgi.toread =
 			    sizeof(struct fcgi_record_header);
 			break;
 		}
@@ -652,21 +654,21 @@ server_fcgi_read(struct bufferevent *bev, void *arg)
 }
 
 int
-server_fcgi_header(struct client *clt, unsigned int code)
+server_fcgi_header(struct server_request *req, unsigned int code)
 {
-	struct server_config	*srv_conf = clt->clt_srv_conf;
-	struct http_descriptor	*desc = clt->clt_descreq;
-	struct http_descriptor	*resp = clt->clt_descresp;
+	struct server_config	*srv_conf = req->req_srv_conf;
+	struct http_descriptor	*desc = req->req_desc;
+	struct http_descriptor	*resp = req->req_resp;
 	char			 tmbuf[32];
 	struct kv		*cl, key;
 	int			 flags = 0;
 
-	clt->clt_fcgi.headerssent = 1;
+	req->req_fcgi.headerssent = 1;
 
 	if (desc == NULL || server_httperror_byid(code) == NULL)
 		return (-1);
 
-	if (server_log_http(clt, code, 0) == -1)
+	if (server_log_http(req, code, 0) == -1)
 		return (-1);
 
 	/* Add server banner header to response unless suppressed */
@@ -683,8 +685,8 @@ server_fcgi_header(struct client *clt, unsigned int code)
 	 * like gzip, deflate or even "chunked"?
 	 */
 	key.kv_key = "Content-Length";
-	if (clt->clt_fcgi.type == FCGI_END_REQUEST ||
-	    EVBUFFER_LENGTH(clt->clt_srvevb) == 0) {
+	if (req->req_fcgi.type == FCGI_END_REQUEST ||
+	    EVBUFFER_LENGTH(req->req_srvevb) == 0) {
 		/* Can't chunk encode an empty body. */
 		flags |= SERVER_RESP_F_NO_FRAMING;
 
@@ -720,11 +722,11 @@ server_fcgi_header(struct client *clt, unsigned int code)
 	     kv_add(&resp->http_headers, "Date", tmbuf) == NULL))
 		return (-1);
 
-	return (server_resp_start(clt, code, &resp->http_headers, -1, flags));
+	return (server_resp_start(req, code, &resp->http_headers, -1, flags));
 }
 
 int
-server_fcgi_writeheader(struct client *clt, struct kv *hdr, void *arg)
+server_fcgi_writeheader(struct server_request *req, struct kv *hdr, void *arg)
 {
 	struct server_fcgi_param	*param = arg;
 	char				*val, *name, *p;
@@ -766,37 +768,37 @@ server_fcgi_writeheader(struct client *clt, struct kv *hdr, void *arg)
 			*p = '_';
 	}
 
-	ret = fcgi_add_param(param, name, val, clt);
+	ret = fcgi_add_param(param, name, val, req);
 	free(name);
 
 	return (ret);
 }
 
 int
-server_fcgi_writechunk(struct client *clt)
+server_fcgi_writechunk(struct server_request *req)
 {
-	struct evbuffer	*evb = clt->clt_srvevb;
+	struct evbuffer		*evb = req->req_srvevb;
 
 	/* No body before the header or after the end of the response */
-	if (!clt->clt_fcgi.headerssent ||
-	    (clt->clt_resp_flags & SERVER_RESP_S_STARTED) == 0) {
+	if (!req->req_fcgi.headerssent ||
+	    (req->req_resp_flags & SERVER_RESP_S_STARTED) == 0) {
 		evbuffer_drain(evb, EVBUFFER_LENGTH(evb));
 		return (0);
 	}
 
 	/* An empty record ends the body */
-	if (clt->clt_fcgi.type == FCGI_END_REQUEST ||
+	if (req->req_fcgi.type == FCGI_END_REQUEST ||
 	    EVBUFFER_LENGTH(evb) == 0)
-		return (server_resp_end(clt));
+		return (server_resp_end(req));
 
-	return (server_resp_body_buffer(clt, evb));
+	return (server_resp_body_buffer(req, evb));
 }
 
 int
-server_fcgi_getheaders(struct client *clt)
+server_fcgi_getheaders(struct server_request *req)
 {
-	struct http_descriptor	*resp = clt->clt_descresp;
-	struct evbuffer		*evb = clt->clt_srvevb;
+	struct http_descriptor	*resp = req->req_resp;
+	struct evbuffer		*evb = req->req_srvevb;
 	int			 code, ret;
 	char			*line, *key, *value;
 	const char		*errstr;
@@ -818,7 +820,7 @@ server_fcgi_getheaders(struct client *clt)
 			if (errstr != NULL || server_httperror_byid(
 			    code) == NULL)
 				code = 200;
-			clt->clt_fcgi.status = code;
+			req->req_fcgi.status = code;
 		} else {
 			(void)kv_add(&resp->http_headers, key, value);
 		}
