@@ -1,4 +1,4 @@
-/*	$OpenBSD: server.c,v 1.149 2026/12/01 17:50:10 armani Exp $	*/
+/*	$OpenBSD: server.c,v 1.151 2026/12/03 19:34:04 armani Exp $	*/
 
 /*
  * Copyright (c) 2006 - 2015 Reyk Floeter <reyk@openbsd.org>
@@ -963,7 +963,8 @@ server_tls_writecb(int fd, short event, void *arg)
 void
 server_input(struct client *clt)
 {
-	struct server_config	*srv_conf = clt->clt_srv_conf;
+	struct server_request	*req = clt->clt_req;
+	struct server_config	*srv_conf = req->req_srv_conf;
 	socklen_t		 slen;
 
 	if (server_httpdesc_init(clt) == -1) {
@@ -1012,6 +1013,7 @@ void
 server_write(struct bufferevent *bev, void *arg)
 {
 	struct client		*clt = arg;
+	struct server_request	*req = clt->clt_req;
 	struct evbuffer		*dst = EVBUFFER_OUTPUT(bev);
 
 	if (EVBUFFER_LENGTH(dst) == 0 && clt->clt_close_after_write) {
@@ -1035,9 +1037,9 @@ server_write(struct bufferevent *bev, void *arg)
 	bufferevent_enable(bev, EV_READ);
 #endif
 
-	if (clt->clt_srvbev && clt->clt_srvbev_throttled) {
-		bufferevent_enable(clt->clt_srvbev, EV_READ);
-		clt->clt_srvbev_throttled = 0;
+	if (req->req_srvbev && req->req_srvbev_throttled) {
+		bufferevent_enable(req->req_srvbev, EV_READ);
+		req->req_srvbev_throttled = 0;
 	}
 
 	return;
@@ -1050,6 +1052,7 @@ void
 server_read(struct bufferevent *bev, void *arg)
 {
 	struct client		*clt = arg;
+	struct server_request	*req = clt->clt_req;
 	struct evbuffer		*src = EVBUFFER_INPUT(bev);
 
 	getmonotime(&clt->clt_tv_last);
@@ -1063,8 +1066,8 @@ server_read(struct bufferevent *bev, void *arg)
 
 	if (EVBUFFER_LENGTH(EVBUFFER_OUTPUT(clt->clt_bev)) > (size_t)
 	    SERVER_MAX_PREFETCH * clt->clt_sndbufsiz) {
-		bufferevent_disable(clt->clt_srvbev, EV_READ);
-		clt->clt_srvbev_throttled = 1;
+		bufferevent_disable(req->req_srvbev, EV_READ);
+		req->req_srvbev_throttled = 1;
 	}
 
 	return;
@@ -1083,7 +1086,7 @@ server_error(struct bufferevent *bev, short error, void *arg)
 
 	if (error & EVBUFFER_TIMEOUT) {
 		if (!clt->clt_headersdone && clt->clt_line > 0)
-			server_abort_http(clt, 408, "timeout");
+			server_abort_http(clt->clt_req, 408, "timeout");
 		else
 			server_close(clt, "timeout");
 		return;
@@ -1124,6 +1127,7 @@ server_accept(int fd, short event, void *arg)
 {
 	struct server		*srv = arg;
 	struct client		*clt = NULL;
+	struct server_request	*req;
 	socklen_t		 slen;
 	struct sockaddr_storage	 ss;
 	int			 s = -1;
@@ -1154,16 +1158,21 @@ server_accept(int fd, short event, void *arg)
 	if ((clt = calloc(1, sizeof(*clt))) == NULL)
 		goto err;
 
+	if ((req = calloc(1, sizeof(*req))) == NULL)
+		goto err;
+	clt->clt_req = req;
+	req->req_clt = clt;
+
 	/* Pre-allocate log buffer */
 	clt->clt_log = evbuffer_new();
 	if (clt->clt_log == NULL)
 		goto err;
 
 	clt->clt_s = s;
-	clt->clt_fd = -1;
+	req->req_fd = -1;
 	clt->clt_toread = TOREAD_UNLIMITED;
 	clt->clt_srv = srv;
-	clt->clt_srv_conf = &srv->srv_conf;
+	req->req_srv_conf = &srv->srv_conf;
 	clt->clt_id = ++server_cltid;
 	clt->clt_srv_id = srv->srv_conf.id;
 	clt->clt_pid = getpid();
@@ -1214,6 +1223,8 @@ server_accept(int fd, short event, void *arg)
  err:
 	if (s != -1) {
 		close(s);
+		if (clt != NULL)
+			free(clt->clt_req);
 		free(clt);
 		/*
 		 * the client struct was not completely set up, but still
@@ -1314,9 +1325,10 @@ server_sendlog(struct server_config *srv_conf, int cmd, const char *emsg, ...)
 void
 server_log(struct client *clt, const char *msg)
 {
+	struct server_request	*req = clt->clt_req;
 	char			 ibuf[HOST_NAME_MAX + 1],
 				 obuf[HOST_NAME_MAX + 1];
-	struct server_config	*srv_conf = clt->clt_srv_conf;
+	struct server_config	*srv_conf = req->req_srv_conf;
 	char			*ptr = NULL, *vmsg = NULL;
 	int			 debug_cmd = -1;
 #ifndef __OpenBSD__
@@ -1380,10 +1392,11 @@ server_log(struct client *clt, const char *msg)
 void
 server_close(struct client *clt, const char *msg)
 {
+	struct server_request	*req = clt->clt_req;
 	struct server		*srv = clt->clt_srv;
 
-	if (clt->clt_fcgi_count-- > 0) {
-		clt->clt_fcgi_error = msg;
+	if (req->req_fcgi_count-- > 0) {
+		req->req_fcgi_error = msg;
 		return;
 	}
 
@@ -1400,21 +1413,21 @@ server_close(struct client *clt, const char *msg)
 	event_del(&clt->clt_ev);
 	if (clt->clt_bev != NULL)
 		bufferevent_disable(clt->clt_bev, EV_READ|EV_WRITE);
-	if (clt->clt_srvbev != NULL)
-		bufferevent_disable(clt->clt_srvbev, EV_READ|EV_WRITE);
+	if (req->req_srvbev != NULL)
+		bufferevent_disable(req->req_srvbev, EV_READ|EV_WRITE);
 
 	server_log(clt, msg);
 
 	if (clt->clt_bev != NULL)
 		bufferevent_free(clt->clt_bev);
-	if (clt->clt_srvevb != NULL)
-		evbuffer_free(clt->clt_srvevb);
+	if (req->req_srvevb != NULL)
+		evbuffer_free(req->req_srvevb);
 
-	if (clt->clt_srvbev != NULL)
-		bufferevent_free(clt->clt_srvbev);
+	if (req->req_srvbev != NULL)
+		bufferevent_free(req->req_srvbev);
 
-	if (clt->clt_fd != -1)
-		close(clt->clt_fd);
+	if (req->req_fd != -1)
+		close(req->req_fd);
 	if (clt->clt_s != -1)
 		close(clt->clt_s);
 
@@ -1425,6 +1438,7 @@ server_close(struct client *clt, const char *msg)
 
 	free(clt->clt_close_msg);
 
+	free(req);
 	free(clt);
 	server_clients--;
 }
