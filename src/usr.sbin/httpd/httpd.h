@@ -1,4 +1,4 @@
-/*	$OpenBSD: httpd.h,v 1.201 2026/12/03 19:34:04 armani Exp $	*/
+/*	$OpenBSD: httpd.h,v 1.203 2026/12/06 18:45:45 armani Exp $	*/
 
 /*
  * Copyright (c) 2006 - 2015 Reyk Floeter <reyk@openbsd.org>
@@ -288,6 +288,7 @@ struct server_request {
 	struct client		*req_clt;
 	struct server_config	*req_srv_conf;
 	struct str_match	 req_srv_match;
+	struct str_match	 req_loc_match;
 	struct http_descriptor	*req_desc;
 	struct http_descriptor	*req_resp;
 	char			*req_remote_user;
@@ -681,7 +682,6 @@ in_port_t		 server_socket_getport(struct sockaddr_storage *);
 int			 server_socket_connect(struct sockaddr_storage *,
     in_port_t, struct server_config *);
 void			 server_write(struct bufferevent *, void *);
-void			 server_read(struct bufferevent *, void *);
 void			 server_error(struct bufferevent *, short, void *);
 void			 server_log(struct client *, const char *);
 void			 server_sendlog(struct server_config *, int,
