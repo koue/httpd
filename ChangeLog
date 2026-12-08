@@ -1,3 +1,54 @@
+2026-12-07 19:13  armani
+
+	* usr.sbin/httpd/server_fcgi.c: httpd: close when FastCGI answers
+	  before the body was read
+
+	  The rest of the body was parsed as the next request, so a request
+	  hidden in a body got answered.
+
+	  ok rsadowski@
+
+2026-12-07 06:00  rsadowski
+
+	* usr.sbin/httpd/server_http.c: httpd: host names are
+	  case-insensitive
+
+	  Host names are case-insensitive, but Lua patterns are not, so the
+	  server match never applies. The non-match case is unaffected
+	  since it uses fnmatch with FNM_CASEFOLD.
+
+	  OK op@ armani@
+
+2026-12-06 18:45  armani
+
+	* usr.sbin/httpd/: httpd.h, server.c, server_http.c: httpd: answer
+	  CONNECT with 405
+
+	  httpd is not a forward proxy, but CONNECT put the connection in
+	  tunnel mode and "CONNECT /path" reached the location handlers,
+	  FastCGI included. Reject it like TRACE and remove server_read(),
+	  now unused
+
+2026-12-05 09:47  rsadowski
+
+	* usr.sbin/httpd/: httpd.conf.5, httpd.h, server_http.c: httpd:
+	  allow using captures of server match in block return and rewrite
+
+	  So one server block can redirect many hosts:
+
+	  server match "^(%d%d%d%d)%.eurobsdcon%.org$" { listen on egress
+	  tls port 443 block return 302
+	  "https://eurobsdcon.org/%1$REQUEST_URI" }
+
+	  A location match still wins over the server match. Without a
+	  group %1 is the whole match, as for location match.
+
+	  An invalid capture index such as "%20" is now kept as is instead
+	  of failing the request, for location match too.
+
+	  Requested and tested by Mischa, help from kirill@ and armani@, ok
+	  armani@
+
 2026-12-03 19:34  armani
 
 	* usr.sbin/httpd/: httpd.h, server.c, server_fcgi.c, server_file.c,
