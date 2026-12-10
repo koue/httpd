@@ -1,3 +1,23 @@
+2026-12-09 22:59  armani
+
+	* usr.sbin/httpd/server_fcgi.c: httpd: stop reading from FastCGI
+	  while the client is slow
+
+	  The whole FastCGI response piled up in the server process: 532 MB
+	  after 8 seconds for a 300 MB body sent to a client reading 1
+	  MB/s.  Throttle like static files do, it now stays at 24 MB.
+
+	  Also reported by Acts1631.
+
+	  A tweak and ok rsadowski@
+
+2026-12-09 22:50  armani
+
+	* usr.sbin/httpd/server_fcgi.c: httpd: don't close(-1) on every
+	  FastCGI request
+
+	  ok rsadowski@
+
 2026-12-07 19:13  armani
 
 	* usr.sbin/httpd/server_fcgi.c: httpd: close when FastCGI answers
