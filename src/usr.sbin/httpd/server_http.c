@@ -1,4 +1,4 @@
-/*	$OpenBSD: server_http.c,v 1.184 2026/12/07 06:00:34 rsadowski Exp $	*/
+/*	$OpenBSD: server_http.c,v 1.186 2026/12/12 06:34:21 rsadowski Exp $	*/
 
 /*
  * Copyright (c) 2020 Matthias Pressfreund <mpfr@fn.de>
@@ -54,26 +54,36 @@
 #include "compat.h"
 #endif
 
-static int	 server_httpmethod_cmp(const void *, const void *);
-static int	 server_httperror_cmp(const void *, const void *);
-void		 server_httpdesc_free(struct http_descriptor *);
-int		 server_http_authenticate(struct server_config *,
+
+static int			 server_httpmethod_cmp(const void *,
+    const void *);
+static int			 server_httperror_cmp(const void *,
+    const void *);
+void				 server_httpdesc_free(struct http_descriptor *);
+int				 server_http_authenticate(
+    struct server_config *,
     struct server_request *);
-static int	 http_version_num(char *);
-static int	 http_is_success(unsigned int code);
-static int	 match_header_rule(struct header_rule *, const char *,
+static int			 http_version_num(char *);
+static int			 http_is_success(unsigned int code);
+static int			 match_header_rule(struct header_rule *,
+    const char *,
     const char *);
-char		*server_expand_http(struct server_request *, const char *,
+char				*server_expand_http(struct server_request *,
+    const char *,
     char *, size_t);
-char		*replace_var(char *, const char *, const char *);
-char		*read_errdoc(const char *, const char *);
-ssize_t		 server_create_builtin(struct server_config *, char **,
+char				*replace_var(char *, const char *,
+    const char *);
+char				*read_errdoc(const char *, const char *);
+ssize_t				 server_create_builtin(struct server_config *,
+    char **,
     unsigned int, const char *);
-char		*server_create_errdoc(struct server_config *, unsigned int,
+char				*server_create_errdoc(struct server_config *,
+    unsigned int,
     const char *);
 static struct server_config	*server_by_host_header(struct server_request *,
     char *);
-static int	 server_http_header_rules(struct server_request *,
+static int			 server_http_header_rules(
+    struct server_request *,
     struct server_config *);
 
 static struct http_method	 http_methods[] = HTTP_METHODS;
@@ -552,7 +562,7 @@ server_read_http(struct bufferevent *bev, void *arg)
 		case HTTP_METHOD_CONNECT:
 		case HTTP_METHOD_TRACE:
 		default:
-			server_abort_http(req, 405, "method not allowed");
+			server_abort_http(req, 501, "not implemented");
 			return;
 		}
 		if (desc->http_chunked) {
@@ -867,6 +877,7 @@ server_reset_http(struct client *clt)
 	req->req_chunk = 0;
 	free(req->req_remote_user);
 	req->req_remote_user = NULL;
+	req->req_allow = NULL;
 	clt->clt_bev->readcb = server_read_http;
 	req->req_srv_conf = &srv->srv_conf;
 	str_match_free(&req->req_srv_match);
@@ -1074,6 +1085,12 @@ server_abort_http(struct server_request *req, unsigned int code,
 		if (msg == NULL)
 			break;
 		if (kv_add(&http_headers, "Content-Range", msg) == NULL)
+			code = 500;
+		break;
+	case 405:
+		/* The methods of the resource, or of the parser */
+		if (kv_add(&http_headers, "Allow", req->req_allow != NULL ?
+		    req->req_allow : "") == NULL)
 			code = 500;
 		break;
 	default:
@@ -1557,8 +1574,7 @@ server_response(struct httpd *httpd, struct server_request *req)
 		if (strlcpy(hostname, host->kv_value, sizeof(hostname)) >=
 		    sizeof(hostname))
 			goto fail;
-	}
-	else {
+	} else {
 		/* Fallback: use the actual server IP address */
 		host = NULL;
 		if (server_http_host(&clt->clt_srv_ss, hostname,
