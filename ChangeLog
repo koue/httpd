@@ -1,3 +1,21 @@
+2026-12-12 06:34  rsadowski
+
+	* usr.sbin/httpd/server_http.c: httpd: format
+
+2026-12-12 06:32  rsadowski
+
+	* usr.sbin/httpd/: httpd.h, server_file.c, server_http.c: httpd:
+	  405 method not allowed: send Allow header
+
+	  httpd MUST generate an "Allow" header field in a 405 response
+	  containing a list of the target resources currently supported
+	  methods. (RFC 9110 10.2.1).
+
+	  Static files allow GET and HEAD. TRACE and CONNECT are not
+	  implemented, answer 501 instead of 405 (RFC 9110 9.1).
+
+	  Feedback and OK armani@
+
 2026-12-09 22:59  armani
 
 	* usr.sbin/httpd/server_fcgi.c: httpd: stop reading from FastCGI
