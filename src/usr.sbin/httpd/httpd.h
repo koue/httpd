@@ -1,4 +1,4 @@
-/*	$OpenBSD: httpd.h,v 1.204 2026/12/12 06:32:19 rsadowski Exp $	*/
+/*	$OpenBSD: httpd.h,v 1.206 2026/12/16 06:57:33 rsadowski Exp $	*/
 
 /*
  * Copyright (c) 2006 - 2015 Reyk Floeter <reyk@openbsd.org>
@@ -81,6 +81,7 @@
 #define SERVER_CACHESIZE	-1	/* use default size */
 #define SERVER_NUMPROC		3
 #define SERVER_MAXHEADERLENGTH	8192
+#define SERVER_MAXHEADERS	100
 #define SERVER_MAXREQUESTS	100	/* max requests per connection */
 #define SERVER_MAXREQUESTBODY	1048576	/* 1M */
 #define SERVER_BACKLOG		10
@@ -756,6 +757,8 @@ int			 server_resp_body(struct server_request *, const void *,
 int			 server_resp_body_buffer(struct server_request *,
     struct evbuffer *);
 int			 server_resp_end(struct server_request *);
+void			 server_resp_abort(struct server_request *,
+    const char *);
 int			 server_resp_writable(struct server_request *);
 
 /* server_file.c */
