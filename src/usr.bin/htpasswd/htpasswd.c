@@ -1,4 +1,4 @@
-/*	$OpenBSD: htpasswd.c,v 1.20 2026/08/30 12:29:37 jsg Exp $ */
+/*	$OpenBSD: htpasswd.c,v 1.23 2026/12/16 16:21:41 schwarze Exp $ */
 /*
  * Copyright (c) 2014 Florian Obser <florian@openbsd.org>
  *
@@ -91,9 +91,11 @@ main(int argc, char** argv)
 
 		if ((linelen = getline(&line, &linesize, stdin)) == -1)
 			err(1, "cannot read login:password from stdin");
-		line[linelen-1] = '\0';
 
-		if ((tok = strstr(line, ":")) == NULL)
+		if (line[linelen-1] == '\n')
+			line[linelen-1] = '\0';
+
+		if ((tok = strchr(line, ':')) == NULL)
 			errx(1, "cannot find ':' in input");
 		*tok++ = '\0';
 
@@ -173,8 +175,10 @@ main(int argc, char** argv)
 
 			while ((linelen = getline(&line, &linesize, in))
 			    != -1) {
+				if (line[linelen-1] == '\n')
+					line[linelen-1] = '\0';
 				if (strncmp(line, login, loginlen) != 0) {
-					if (fprintf(out, "%s", line) == -1)
+					if (fprintf(out, "%s\n", line) == -1)
 						errx(1, "cannot write to temp "
 						    "file");
 					nag(line);
@@ -192,8 +196,7 @@ main(int argc, char** argv)
 				err(1, "cannot seek in temp file");
 			if (ftruncate(fileno(in), 0) == -1)
 				err(1, "cannot truncate password file");
-			while ((linelen = getline(&line, &linesize, out))
-			    != -1)
+			while (getline(&line, &linesize, out) != -1)
 				if (fprintf(in, "%s", line) == -1)
 					errx(1, "cannot write to password "
 					    "file");

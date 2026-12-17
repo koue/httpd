@@ -1,3 +1,139 @@
+2026-12-16 22:19  robert
+
+	* lib/libutil/util.h: revert replace login_fbtab with the wscons
+	  group if the users is on the glass console
+
+	  this has caused many side-effects that we are not happy with;
+	  prompted by deraadt@
+
+	      Historically login_fbtab(3) was called on user login to
+	  change permission
+	      of devices for the user logging in on the console or xdm and
+	  this mechanism
+	      had its quirks.
+
+	      In in effort to make this better, introduce the
+	  LOGIN_SETWSCONSGROUP flag for
+	      setusercontext(3), which will append the special wscons group
+	  to a user context
+	      if the user is logging in on the "glass" console.
+
+	      Callers of setusercontex(3) can also use the new
+	  login_wscons(const char *tty)
+	      libutil function to determine if the tty is appropriate for
+	  setting the group.
+
+	      The last part of this commit also changes the device node
+	  entries so that the
+	      wscons group has write access to a specific list of devices
+	  that were previously
+	      handled by fbtab, e.g. for amd64 (for other arches it might
+	  differ):
+
+		      /dev/console
+		      /dev/wskbd
+		      /dev/wskbd0
+		      /dev/wsmouse
+		      /dev/wsmouse0
+		      /dev/ttyCcfg
+		      /dev/ttyC4
+		      /dev/dri/card0
+		      /dev/dri/renderD128
+
+	      Additinally access to /dev/video is also granted (protected
+	  by a sysctl anyway).
+
+	      This is a major crank for libutil due to the removal of
+	  login_fbtab.
+
+2026-12-16 16:21  schwarze
+
+	* usr.bin/htpasswd/htpasswd.c: Do not gratuitiously call strstr(3)
+	  where strchr(3) is sufficient.  No functional change.  OK
+	  florian@
+
+2026-12-16 15:22  schwarze
+
+	* usr.bin/htpasswd/htpasswd.c: If the existing file ends without a
+	  newline character, do not append the new line to the existing
+	  line but insert a newline character between the two.
+
+	  While technically, a missing newline at the end of a text file is
+	  a syntax error, it's generally a good idea to handle files that
+	  are text files except for the missing final newline exactly as if
+	  the missing newline would be present.
+
+	  OK florian@
+
+2026-12-16 15:06  jan
+
+	* usr.bin/htpasswd/htpasswd.c: htpasswd(1): Fix password string
+	  truncation
+
+	  Reported from Acts1631
+
+	  ok florian@
+
+2026-12-16 06:58  rsadowski
+
+	* regress/usr.sbin/httpd/tests/args-log-user-agent.pl: httpd fix
+	  user-agent headers
+
+	  Now that we're validating headers more strictly, we also need to
+	  provide the correct headers
+
+2026-12-16 06:57  rsadowski
+
+	* usr.sbin/httpd/: httpd.h, server_http.c: httpd: validate the
+	  request header more strictly
+
+	  - no NUL, no CTL but HTAB in a value (RFC 9110 5.5) - field name
+	  is a token, no space before the colon (RFC 9112 5.1) -
+	  Content-Length only digits, once (RFC 9110 8.6, RFC 9112 6.3) -
+	  Transfer-Encoding only chunked, once, not in HTTP/1.0 (RFC 9112
+	  6.1) - at most 100 header fields (RFC 6585 5)
+
+	  Feedback, tweaks and OK armani@
+
+2026-12-15 06:42  rsadowski
+
+	* usr.sbin/httpd/server_fcgi.c: httpd: follow the default pattern
+	  for return codes in httpd
+
+	  -1 (negative) and 0 (positive), as well as an explicit check for
+	  -1 in the caller.
+
+	  Spotted by Nikola Kolev via Github.
+
+2026-12-14 22:12  armani
+
+	* usr.sbin/httpd/parse.y: httpd: make "fastcgi pass chunked" work
+	  on one line
+
+	  yacc read the "pass" of "fastcgi pass chunked" as a pass filter
+	  rule so only the block form worked.
+
+	  ok rsadowski@
+
+2026-12-14 22:11  armani
+
+	* usr.sbin/httpd/: httpd.h, server_http.c: httpd: no second status
+	  line when a response fails
+
+	  An error after the headers were sent, from a FastCGI application
+	  for example, wrote a second status line and an error page into
+	  the body.  Stop the response there and close the connection once
+	  the output is written.
+
+	  ok rsadowski@
+
+2026-12-14 21:01  rsadowski
+
+	* usr.sbin/httpd/: httpd.conf.5, server_fcgi.c: httpd: pass only
+	  headers of letters, digits and "-" to fcgi
+
+	  ok armani@
+
 2026-12-12 06:34  rsadowski
 
 	* usr.sbin/httpd/server_http.c: httpd: format
