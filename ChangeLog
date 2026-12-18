@@ -1,3 +1,20 @@
+2026-12-17 20:27  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: Makefile, args-hsts-block.pl,
+	  args-hsts-error.pl, args-hsts-location-fail.pl,
+	  args-hsts-location.pl, args-hsts-max-age-fail.pl,
+	  args-hsts-max-age.pl, args-hsts-no-tls.pl, args-hsts-preload.pl,
+	  args-hsts-subdomains.pl, args-hsts.pl: httpd: add HSTS tests
+
+2026-12-17 11:14  rsadowski
+
+	* usr.sbin/httpd/server_http.c: httpd: remove goto in
+	  server_read_httpcontent
+
+	  No change in behaviour
+
+	  ok armani@
+
 2026-12-16 22:19  robert
 
 	* lib/libutil/util.h: revert replace login_fbtab with the wscons
