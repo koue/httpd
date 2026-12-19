@@ -8,9 +8,13 @@ our %args = (
 	header => {
 		"User-Agent" => "crawlbot"
 	},
-	nocheck => 1
+	nocheck => 1,
+	noresp => 1
     },
     httpd => {
+	http => [
+	    'header drop "user-agent" "crawlbot"',
+	],
 	loggrep => {
 	    qr/$regex/ => 1,
 	},

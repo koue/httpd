@@ -20,6 +20,11 @@ our %args = (
 	nocheck => 1
     },
     httpd => {
+	http => [
+	    'location "/blockdrop" {',
+	    '	block drop',
+	    '}',
+	],
 	loggrep => {
 	    qr/$regex/ => 1,
 	},

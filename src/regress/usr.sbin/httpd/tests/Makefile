@@ -36,6 +36,10 @@ BLOCKLISTLDD=		ldd ${HTTPDBIN} | grep -o lib/libblocklist || echo 0
 BLOCKLIST=		${BLOCKLISTLDD:sh}
 BLOCK400CMD=		strings ${HTTPDBIN} | grep -o blocklist400 || echo 0
 BLOCK400=		${BLOCK400CMD:sh}
+# Skip tests with '400 Bad Request' if block 400; ignore 'grep' exit warning
+.if ${BLOCK400} == "blocklist400"
+ARGS !=			cd ${.CURDIR} && grep -L "400 Bad Request" args-*.pl
+.endif
 
 # Set variables so that make runs with and without obj directory.
 # Only do that if necessary to keep visible output short.
