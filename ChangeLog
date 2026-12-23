@@ -1,3 +1,84 @@
+2026-12-22 09:29  rsadowski
+
+	* usr.sbin/httpd/server_file.c: httpd: close connection on fcgi EOF
+	  if body was not read
+
+	  If the fcgi peer closes without FCGI_END_REQUEST, the unread
+	  request body was parsed as the next request. Disable keep-alive
+	  in server_file_error() in this case, as already done on the
+	  END_REQUEST path.
+
+	  Reported by "bold" (boldmontana00)
+
+	  ok armani@
+
+2026-12-18 19:40  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: args-http11-no-host.pl,
+	  args-keepalive.pl, args-match-capture.pl,
+	  args-method-405-allow.pl, args-method-connect.pl: httpd add the
+	  following tests
+
+	  - test that a HTTP/1.1 request without Host header is rejected -
+	  test multiple requests over one persistent HTTP/1.1 connection -
+	  test that captures of server match are expanded in block return -
+	  test that a method not allowed on a file gets 405 with Allow
+	  header - test that CONNECT is rejected
+
+2026-12-18 19:36  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: args-if-modified-since-old.pl,
+	  args-if-modified-since.pl: httpd: add tests to test
+	  If-Modified-Since header
+
+2026-12-18 19:30  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: args-path-bad-escape.pl,
+	  args-path-dotdot-encoded.pl, args-path-dotdot.pl,
+	  args-request-line-long.pl: httpd: add tests to path parsing
+
+2026-12-18 19:28  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: args-host-case.pl,
+	  args-host-dup.pl: httpd: test host header
+
+2026-12-18 19:27  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: args-block-return.pl,
+	  args-error-single-status.pl, args-get-range-416.pl,
+	  args-get-range-invalid.pl, args-get-range-too-many.pl: httpd: add
+	  the following tests
+
+	  - test that block return expands macros into the Location header
+	  - test that an error response has one status line and closes the
+	  connection - test that a range beyond the end of the file is not
+	  satisfiable - test that a malformed range is not allowed - test
+	  that more than SERVER_MAX_RANGES (4) ranges are not allowed
+
+2026-12-18 19:17  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: args-get-1048576.pl,
+	  args-get-1073741824.pl, args-get-512.pl, args-get-range-512.pl,
+	  args-get-range-multipart.pl, args-get-slash.pl,
+	  args-hsts-block.pl, args-hsts-error.pl,
+	  args-hsts-location-fail.pl, args-hsts-location.pl,
+	  args-hsts-max-age-fail.pl, args-hsts-max-age.pl,
+	  args-hsts-no-tls.pl, args-hsts-preload.pl,
+	  args-hsts-subdomains.pl, args-hsts.pl, args-log-user-agent.pl,
+	  args-tls-get-1073741824.pl, args-tls-get-range-512.pl,
+	  args-tls-get-range-multipart.pl, args-tls-verify.pl, args-tls.pl:
+	  httpd: run perltidy over the tests
+
+2026-12-18 19:16  rsadowski
+
+	* regress/usr.sbin/httpd/tests/: args-header-cl-dup.pl,
+	  args-header-cl-sign.pl, args-header-cl-te.pl, args-header-ctl.pl,
+	  args-header-htab.pl, args-header-max-fail.pl, args-header-max.pl,
+	  args-header-nul.pl, args-header-obs-fold.pl,
+	  args-header-space-colon.pl, args-header-te-gzip.pl,
+	  args-header-te-http10.pl: httpd: add tests to verify request
+	  header
+
 2026-12-17 20:27  rsadowski
 
 	* regress/usr.sbin/httpd/tests/: Makefile, args-hsts-block.pl,
